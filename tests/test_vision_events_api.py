@@ -568,7 +568,7 @@ class VisionEventsApiTests(unittest.TestCase):
         self.assertEqual(set(snapshot),
                          {'connection', 'safety', 'recording', 'analysis',
                           'trace', 'sessions', 'moments', 'cop', 'zero',
-                          'vision'})
+                          'vision', 'jump_camera'})
         self.assertEqual(snapshot['connection']['state'], 'disconnected')
         self.assertEqual(self.client.get('/api/sessions').json(), [])
         self.assertEqual(self.client.get('/api/protocol/catalog').status_code, 200)

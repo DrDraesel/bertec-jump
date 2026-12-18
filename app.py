@@ -16,10 +16,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from service import (Acquisition, ProtocolConflict, VISION_DISABLED_MESSAGE,
-                     athlete_reference_error, protocol_catalog,
-                     render_protocol_report_page, training_catalog,
-                     vision_consent)
+from service import (Acquisition, ProtocolConflict, SAFETY_NOTE,
+                     VISION_DISABLED_MESSAGE, athlete_reference_error,
+                     protocol_catalog, render_protocol_report_page,
+                     training_catalog, vision_consent)
+import jump_types
 
 # Optional v2 vision modules: the guide is pure data and the printable section
 # renderer is shared with the plate report. Either may be missing on an older
@@ -716,6 +717,23 @@ def create_app(data_dir=None, auto_connect=True):
     # its own worker process and streams MJPEG over loopback; /feed proxies
     # that stream so the browser only ever talks to this origin (no extra
     # network surface, no CORS opening). Status is an O(1) read.
+
+    @app.get('/api/jump/types')
+    def jump_types_route():
+        """The six jump tests (reference) and whether plate jump metrics are unlocked."""
+        return {'ok': True, 'types': [dict(t, metrics=list(t['metrics'])) for t in jump_types.JUMP_TYPES],
+                'jump_enabled': bool(acquisition.jump_enabled), 'safety': SAFETY_NOTE,
+                'note': ('Camera names countermovement, squat and repeat jumps from pose only; '
+                         'drop jump, Abalakov and single-leg are operator-selected. '
+                         'Plate jump numbers stay locked until jump_testing is approved for this serial.')}
+
+    @app.get('/api/jump/camera')
+    def jump_camera_route():
+        return {'ok': True, 'jump_camera': acquisition.jump_camera_state()}
+
+    @app.post('/api/jump/camera/reset')
+    def jump_camera_reset_route():
+        return {'ok': True, 'jump_camera': acquisition.jump_camera_reset()}
 
     @app.get('/api/vision/status')
     def vision_status_route():

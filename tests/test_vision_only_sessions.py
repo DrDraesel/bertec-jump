@@ -634,7 +634,7 @@ class VisionOnlyServiceTests(unittest.TestCase):
         self.assertEqual(set(snapshot),
                          {'connection', 'safety', 'recording', 'analysis',
                           'trace', 'sessions', 'moments', 'cop', 'zero',
-                          'vision'})
+                          'vision', 'jump_camera'})
         self.start_session('snapshot check')
         after = self.acq.snapshot()
         self.assertEqual(set(after), set(snapshot))

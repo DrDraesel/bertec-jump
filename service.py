@@ -43,6 +43,11 @@ try:
     import cop_com
 except ImportError:                     # pragma: no cover - install dependent
     cop_com = None
+try:
+    import jump_camera
+except ImportError:                     # pragma: no cover - install dependent
+    jump_camera = None
+import jump_types
 
 try:
     from vision.vision_report import render_vision_section
@@ -1921,6 +1926,10 @@ class Acquisition:
         # frames for the live UI and the per-trial rows captured while a
         # protocol/training trial records samples.
         self.vision_frames = deque(maxlen=VISION_RECENT_MAXLEN)
+        # Camera-only jump-rep tracker (percent-of-body-height estimates; the
+        # plate jump lock is untouched - this reads pose frames only).
+        self.jump_camera = (jump_camera.CameraJumpTracker()
+                            if jump_camera is not None else None)
         self.vision_trial_rows = []
         self._vision_trial_start = None
         self._vision_trial_start_idx = None
@@ -2117,6 +2126,27 @@ class Acquisition:
     # ever call its O(1) status()/latest() and never take the acquisition lock
     # for sidecar work. Everything is optional: a dead or missing sidecar
     # reports 'available': False and never affects plate acquisition.
+
+    def jump_camera_state(self):
+        """O(1) camera jump-rep state for snapshot(); never raises."""
+        try:
+            if self.jump_camera is None:
+                return {'available': False, 'source': 'camera', 'reps': 0,
+                        'note': 'camera jump tracking unavailable'}
+            state = dict(self.jump_camera.state())
+            state['available'] = True
+            return state
+        except Exception as exc:
+            return {'available': False, 'source': 'camera', 'reps': 0,
+                    'error': 'jump camera state failed: %s' % exc}
+
+    def jump_camera_reset(self):
+        try:
+            if self.jump_camera is not None:
+                self.jump_camera.reset()
+            return self.jump_camera_state()
+        except Exception as exc:
+            return {'available': False, 'error': 'jump camera reset failed: %s' % exc}
 
     def vision_status(self):
         """Never-raising, O(1) sidecar status for snapshot() and the API."""
@@ -2984,6 +3014,17 @@ class Acquisition:
                           'fps': frame.get('fps'),
                           'metrics': dict(metrics) if isinstance(metrics, dict) else {}}
                 self.vision_frames.append(record)
+                # Camera-only jump reps: every pose frame feeds the tracker so a
+                # pose dropout is seen; nothing here touches plate state.
+                try:
+                    if self.jump_camera is not None and record.get('t_mono_ms') is not None:
+                        metrics = record['metrics']
+                        self.jump_camera.feed(float(record['t_mono_ms']) / 1000.0,
+                                              record['pose_found'],
+                                              metrics.get('trunk_y'),
+                                              metrics.get('body_height_norm'))
+                except Exception as exc:
+                    self._vision_last_error = 'jump camera feed failed: %s' % exc
                 if not capturing:
                     # Vision-only accumulation shares the drain but never the
                     # trial window: while a plate trial captures, frames go to
@@ -3949,7 +3990,8 @@ class Acquisition:
                     # Optional vision sidecar: an O(1), never-blocking status read
                     # (a missing/dead sidecar reports available False). All
                     # existing keys above are unchanged.
-                    'vision': self.vision_status()}
+                    'vision': self.vision_status(),
+                    'jump_camera': self.jump_camera_state()}
 
     def shutdown(self):
         self.stop_event.set()
