@@ -27,16 +27,28 @@ REPEAT_GAP_S = 0.9      # next takeoff within this gap = a hop in the same set
 REP_TIMEOUT_S = 2.5     # a rep that never lands is dropped after this
 HISTORY_S = 2.5         # pre-takeoff history kept for the dip / hold measures
 MAX_REPS = 40
+# plausibility guards for a real camera stream (partial poses produce absurd
+# ratios: body_height_norm near 0 makes trunk_y / body_height explode)
+MIN_BODY_H = 0.15       # full-body pose must span at least 15 % of frame height
+MIN_POS = 0.2           # trunk_y / body_height: plausible band for a standing body
+MAX_POS = 1.2
+MAX_JUMP_FRAC = 0.35    # no human jump exceeds 35 % of body height
+MAX_SCALE_STEP = 0.20   # per-frame relative change of body height = tracking glitch
+
+#: tests the camera can name on its own from pose cues (see jump_types.classify)
+CAMERA_NAMEABLE = ('cmj', 'squat_jump', 'repeat_jump')
 
 
 class CameraJumpTracker:
-    def __init__(self, height_cm=None, max_reps=MAX_REPS):
+    def __init__(self, height_cm=None, max_reps=MAX_REPS, selected=None):
         self.height_cm = height_cm if _positive(height_cm) else None
         self.max_reps = int(max_reps)
+        self.selected = selected if selected in jump_types.BY_ID else None
         self.reps = deque(maxlen=self.max_reps)
         self.reset()
 
     def reset(self):
+        self.reps.clear()
         self.baseline = None
         self._state = 'ready'
         self._takeoff_t = None
@@ -44,6 +56,7 @@ class CameraJumpTracker:
         self._hop_streak = 0
         self._last_rep_t = None
         self._last_pose_t = None
+        self._last_body_h = None
         self._history = deque()
 
     # -- helpers ---------------------------------------------------------- #
@@ -57,7 +70,7 @@ class CameraJumpTracker:
             values = (float(t), float(trunk_y), float(body_height))
         except (TypeError, ValueError):
             return False
-        return all(math.isfinite(v) for v in values) and values[2] > 0
+        return all(math.isfinite(v) for v in values) and MIN_BODY_H <= values[2] <= 1.0
 
     def _bottom(self, takeoff_t):
         """(dip, hold_s) from the history window before takeoff.
@@ -86,12 +99,21 @@ class CameraJumpTracker:
     def feed(self, t, pose_found, trunk_y, body_height):
         """Consume one pose frame; returns state snapshot."""
         if not self._clean(t, pose_found, trunk_y, body_height):
-            # a pose dropout longer than the rep timeout drops an open rep
-            if self._state == 'air' and self._takeoff_t is not None and \
-                    self._last_pose_t is not None and t - self._last_pose_t > 0.5:
-                self._state, self._takeoff_t, self._peak = 'ready', None, None
+            self._dropout(t)
             return self.state()
-        t, pos = float(t), self._pos(trunk_y, body_height)
+        t, body_h = float(t), float(body_height)
+        if self._last_body_h is not None and \
+                abs(body_h - self._last_body_h) / self._last_body_h > MAX_SCALE_STEP:
+            # tracking scale jumped (person stepped in/out of frame) - do not
+            # turn that into a rep; adopt the new scale for later frames
+            self._last_body_h = body_h
+            self._dropout(t)
+            return self.state()
+        self._last_body_h = body_h
+        pos = self._pos(trunk_y, body_height)
+        if not (MIN_POS <= pos <= MAX_POS):
+            self._dropout(t)
+            return self.state()
         if self.baseline is None:
             self.baseline = pos
             self._history.append((t, pos))
@@ -115,20 +137,43 @@ class CameraJumpTracker:
         self._last_pose_t = t
         return self.state()
 
+    def _dropout(self, t):
+        # a pose dropout longer than the rep timeout drops an open rep
+        if self._state == 'air' and self._takeoff_t is not None and \
+                self._last_pose_t is not None and t - self._last_pose_t > 0.5:
+            self._state, self._takeoff_t, self._peak = 'ready', None, None
+
     def _finish(self, t):
         base = self.baseline if self.baseline is not None else 0.0
         peak = self._peak if self._peak is not None else base
         height_norm = base - peak
+        if height_norm > MAX_JUMP_FRAC:
+            # physically impossible height - tracking glitch, not a rep
+            self._state, self._takeoff_t, self._peak = 'ready', None, None
+            return
         dip, hold = self._bottom(self._takeoff_t)
         if self._last_rep_t is not None and self._takeoff_t - self._last_rep_t <= REPEAT_GAP_S:
             self._hop_streak += 1
         else:
             self._hop_streak = 1
-        cues = {'countermovement': dip >= DIP_MIN, 'pause_s': hold, 'hops': self._hop_streak}
-        named = jump_types.classify(cues)
+        # a 'pause' only means something after a real dip: standing still at
+        # baseline is not a squat-jump hold
+        cues = {'countermovement': dip >= DIP_MIN,
+                'pause_s': hold if dip >= DIP_MIN else 0.0,
+                'hops': self._hop_streak}
+        named = dict(jump_types.classify(cues))
+        named['named_by'] = 'camera'
+        if self.selected in CAMERA_NAMEABLE:
+            # a camera-nameable test chosen by the operator names an ambiguous rep
+            if named['type'] is None:
+                named = {'type': self.selected, 'reason': 'operator-selected test', 'named_by': 'operator'}
+        elif self.selected:
+            # drop jump, Abalakov, single-leg: the camera has no box/arm/foot cue
+            named = {'type': self.selected, 'reason': 'operator-selected test', 'named_by': 'operator'}
         height_pct = height_norm * 100.0
         rep = {
             'type': named['type'],
+            'named_by': named.get('named_by', 'camera'),
             'reason': named['reason'],
             't': round(t, 3),
             'height_pct_body': round(height_pct, 2),
@@ -160,7 +205,7 @@ class CameraJumpTracker:
         }
         return {
             'source': 'camera', 'ready': self.baseline is not None,
-            'reps': len(reps), 'counts': counts,
+            'selected': self.selected, 'reps': len(reps), 'counts': counts,
             'best_height_pct_body': best, 'derived': derived,
             'last': reps[-8:],
             'note': ('camera pose estimate in percent of body height; not a force '

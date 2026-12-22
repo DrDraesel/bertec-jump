@@ -1930,6 +1930,8 @@ class Acquisition:
         # plate jump lock is untouched - this reads pose frames only).
         self.jump_camera = (jump_camera.CameraJumpTracker()
                             if jump_camera is not None else None)
+        # subject height / mass for the simple assessment's cm + power scaling
+        self.jump_subject = {'height_cm': None, 'mass_kg': None}
         self.vision_trial_rows = []
         self._vision_trial_start = None
         self._vision_trial_start_idx = None
@@ -2147,6 +2149,29 @@ class Acquisition:
             return self.jump_camera_state()
         except Exception as exc:
             return {'available': False, 'error': 'jump camera reset failed: %s' % exc}
+
+    def jump_camera_select(self, test):
+        """Operator-selected test for camera reps (None = camera names on its own)."""
+        try:
+            if self.jump_camera is not None:
+                self.jump_camera.selected = test if test in jump_types.BY_ID else None
+            return self.jump_camera_state()
+        except Exception as exc:
+            return {'available': False, 'error': 'jump select failed: %s' % exc}
+
+    def jump_subject_set(self, height_cm=None, mass_kg=None):
+        """Subject height (cm) and mass (kg) for cm + power scaling; bad values clear."""
+        clean = {}
+        for key, value, ceiling in (('height_cm', height_cm, 260.0), ('mass_kg', mass_kg, 400.0)):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                number = float(value)
+                clean[key] = number if 0 < number < ceiling else None
+            else:
+                clean[key] = None
+        self.jump_subject = clean
+        if self.jump_camera is not None:
+            self.jump_camera.height_cm = clean['height_cm']
+        return dict(clean)
 
     def vision_status(self):
         """Never-raising, O(1) sidecar status for snapshot() and the API."""

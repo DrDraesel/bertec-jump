@@ -82,5 +82,86 @@ class CameraJumpTests(unittest.TestCase):
         self.assertIsNone(st['derived']['single_leg_asymmetry_pct'])
 
 
+class SelectedTestTests(unittest.TestCase):
+    def seq_cmj(self):
+        return ([0.5] * 30 + ramp(0.5, 0.53, 7) + ramp(0.53, 0.42, 9)
+                + ramp(0.42, 0.5, 8) + [0.5] * 40)
+
+    def settle(self, tr, t=0.0):
+        for pos in [0.5] * 30:
+            tr.feed(t, True, pos * BODY, BODY)
+            t += 1.0 / FPS
+        return t
+
+    def test_operator_selected_non_nameable_test_takes_the_rep(self):
+        tr = jump_camera.CameraJumpTracker(selected='single_leg')
+        self.assertEqual(tr.state()['selected'], 'single_leg')
+        t = 0.0
+        for pos in self.seq_cmj():
+            tr.feed(t, True, pos * BODY, BODY)
+            t += 1.0 / FPS
+        st = tr.state()
+        self.assertEqual(st['counts'], {'single_leg': 1})
+        self.assertEqual(st['last'][0]['type'], 'single_leg')
+        self.assertEqual(st['last'][0]['named_by'], 'operator')
+
+    def test_selected_nameable_test_names_an_ambiguous_rep_only(self):
+        tr = jump_camera.CameraJumpTracker(selected='cmj')
+        t = 0.0
+        for pos in [0.5] * 30 + ramp(0.5, 0.44, 5) + ramp(0.44, 0.5, 5) + [0.5] * 20:
+            tr.feed(t, True, pos * BODY, BODY)
+            t += 1.0 / FPS
+        rep = tr.state()['last'][0]
+        self.assertEqual(rep['type'], 'cmj')
+        self.assertEqual(rep['named_by'], 'operator')
+
+    def test_confident_camera_name_is_not_overwritten(self):
+        tr = jump_camera.CameraJumpTracker(selected='squat_jump')
+        t = 0.0
+        for pos in self.seq_cmj():
+            tr.feed(t, True, pos * BODY, BODY)
+            t += 1.0 / FPS
+        rep = tr.state()['last'][0]
+        self.assertEqual(rep['type'], 'cmj')
+        self.assertEqual(rep['named_by'], 'camera')
+
+    def test_unknown_selection_is_ignored(self):
+        self.assertIsNone(jump_camera.CameraJumpTracker(selected='bogus').selected)
+        self.assertIsNone(jump_camera.CameraJumpTracker().state()['selected'])
+
+
+class PlausibilityGuardTests(unittest.TestCase):
+    def test_partial_pose_scale_never_makes_reps(self):
+        tr = jump_camera.CameraJumpTracker()
+        t = 0.0
+        for i in range(150):                      # body_height_norm ~0.03-0.09
+            body = 0.04 + 0.02 * (i % 3)
+            trunk = 0.35 + 0.02 * ((i % 5) - 2)
+            tr.feed(t, True, trunk, body)
+            t += 1.0 / FPS
+        self.assertEqual(tr.state()['reps'], 0)
+        self.assertFalse(tr.state()['ready'])
+
+    def test_impossible_jump_height_is_dropped(self):
+        tr = jump_camera.CameraJumpTracker()
+        seq = [0.6] * 30 + ramp(0.6, 0.23, 8) + ramp(0.23, 0.6, 8) + [0.6] * 20
+        t = 0.0
+        for pos in seq:
+            tr.feed(t, True, pos * BODY, BODY)
+            t += 1.0 / FPS
+        self.assertEqual(tr.state()['reps'], 0)
+
+    def test_scale_jump_between_frames_is_not_a_rep(self):
+        tr = jump_camera.CameraJumpTracker()
+        t = 0.0
+        for pos in [0.5] * 30:                    # body 0.6
+            tr.feed(t, True, pos * BODY, BODY)
+            t += 1.0 / FPS
+        for pos in [0.5] * 30:                    # same pos, body jumps to 0.3
+            tr.feed(t, True, pos * 0.3, 0.3)
+            t += 1.0 / FPS
+        self.assertEqual(tr.state()['reps'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()

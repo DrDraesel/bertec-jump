@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jump assessment · Bertec Jump Lab</title>
+  <link rel="icon" href="/static/favicon.ico">
+  <link rel="stylesheet" href="/static/jump-simple.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="head">
+    <div>
+      <p class="kicker">BERTEC JUMP LAB</p>
+      <h1>Jump assessment</h1>
+    </div>
+    <a class="link" href="/">Full lab &rarr;</a>
+  </header>
+
+  <section class="who" aria-label="Subject">
+    <label>Height
+      <input id="subject-height" type="number" inputmode="decimal" min="80" max="250" step="0.5" placeholder="cm">
+      <span class="unit">cm</span>
+    </label>
+    <label>Mass
+      <input id="subject-mass" type="number" inputmode="decimal" min="20" max="300" step="0.1" placeholder="kg">
+      <span class="unit">kg</span>
+    </label>
+    <button id="subject-save" class="btn ghost" type="button">Set</button>
+    <p id="subject-status" class="muted">optional &mdash; height and mass unlock cm and power</p>
+  </section>
+
+  <section aria-label="Jump tests">
+    <p class="kicker">SIX TESTS &middot; tap one, then jump</p>
+    <div id="tests" class="tests"></div>
+  </section>
+
+  <section class="live" aria-live="polite">
+    <p class="kicker" id="live-kicker">WAITING FOR A TEST</p>
+    <p class="counter" id="live-count">0</p>
+    <p class="muted" id="live-sub">camera &middot; waiting for a standing pose</p>
+    <p class="best" id="live-best"></p>
+    <div class="row">
+      <button id="save" class="btn" type="button">Save assessment</button>
+      <button id="reset" class="btn ghost" type="button">Reset counts</button>
+      <span id="saved-note" class="muted" role="status"></span>
+    </div>
+  </section>
+
+  <section class="change" id="change" hidden>
+    <p class="kicker">SINCE FIRST ASSESSMENT</p>
+    <ul id="change-list"></ul>
+  </section>
+
+  <section class="plan" aria-label="Recommendations">
+    <h2>Next block</h2>
+    <ul id="plan-focus" class="focus"></ul>
+    <ol id="plan-exercises" class="exercises"></ol>
+    <p id="plan-todo" class="muted"></p>
+    <p id="plan-note" class="muted small"></p>
+  </section>
+
+  <footer class="foot" id="foot">
+    Camera rep counts and heights are pose estimates (percent of body height), not force measurements.
+    Jump force metrics on the plate stay locked until testing is approved for this serial.
+  </footer>
+</main>
+<script src="/static/jump-simple.js" defer></script>
+</body>
+</html>

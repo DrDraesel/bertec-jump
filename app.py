@@ -20,6 +20,7 @@ from service import (Acquisition, ProtocolConflict, SAFETY_NOTE,
                      VISION_DISABLED_MESSAGE, athlete_reference_error,
                      protocol_catalog, render_protocol_report_page,
                      training_catalog, vision_consent)
+import jump_eval
 import jump_types
 
 # Optional v2 vision modules: the guide is pure data and the printable section
@@ -100,6 +101,19 @@ class VisionAudioToggle(BaseModel):
 class VisionEventMark(BaseModel):
     type: Optional[Any] = None
     note: Optional[Any] = None
+
+
+class JumpSubject(BaseModel):
+    height_cm: Optional[Any] = None
+    mass_kg: Optional[Any] = None
+
+
+class JumpSelect(BaseModel):
+    test: Optional[Any] = None
+
+
+class JumpSave(BaseModel):
+    label: Optional[Any] = None
 
 
 class ProtocolNote(BaseModel):
@@ -734,6 +748,60 @@ def create_app(data_dir=None, auto_connect=True):
     @app.post('/api/jump/camera/reset')
     def jump_camera_reset_route():
         return {'ok': True, 'jump_camera': acquisition.jump_camera_reset()}
+
+    @app.get('/jump')
+    def jump_simple_page():
+        """Minimal jump assessment page (single screen, camera counters + plan)."""
+        return FileResponse(ROOT/'static'/'jump-simple.html')
+
+    @app.get('/api/jump/simple')
+    def jump_simple_route():
+        camera = acquisition.jump_camera_state()
+        subject = dict(getattr(acquisition, 'jump_subject', {}) or {})
+        current = jump_eval.build_assessment(camera, subject)
+        rows = jump_eval.load_assessments(acquisition.data_dir)
+        baseline = rows[0] if rows else None
+        latest = rows[-1] if rows else None
+        return {'ok': True,
+                'catalog': [dict(t, metrics=list(t['metrics'])) for t in jump_types.JUMP_TYPES],
+                'camera': camera, 'subject': subject, 'selected': camera.get('selected'),
+                'current': current, 'baseline': baseline, 'latest': latest,
+                'change': jump_eval.change_vs(current, baseline),
+                'plan': jump_eval.build_plan(current),
+                'jump_enabled': bool(acquisition.jump_enabled), 'safety': SAFETY_NOTE}
+
+    @app.post('/api/jump/simple/subject')
+    def jump_simple_subject_route(body: JumpSubject):
+        subject = acquisition.jump_subject_set(body.height_cm, body.mass_kg)
+        return {'ok': True, 'subject': subject}
+
+    @app.post('/api/jump/simple/select')
+    def jump_simple_select_route(body: JumpSelect):
+        test = body.test if isinstance(body.test, str) and body.test in jump_types.BY_ID else None
+        state = acquisition.jump_camera_select(test)
+        return {'ok': True, 'jump_camera': state, 'selected': state.get('selected')}
+
+    @app.post('/api/jump/simple/reset')
+    def jump_simple_reset_route():
+        return {'ok': True, 'jump_camera': acquisition.jump_camera_reset()}
+
+    @app.post('/api/jump/simple/save')
+    def jump_simple_save_route(body: JumpSave):
+        camera = acquisition.jump_camera_state()
+        record = jump_eval.build_assessment(
+            camera, getattr(acquisition, 'jump_subject', None),
+            label=body.label if isinstance(body.label, str) else None)
+        if not record['tests']:
+            return JSONResponse({'ok': False,
+                                 'error': 'no jump recorded yet - jump once, then save'},
+                                status_code=400)
+        rows = jump_eval.load_assessments(acquisition.data_dir)
+        baseline = rows[0] if rows else None
+        jump_eval.save_assessment(acquisition.data_dir, record)
+        return {'ok': True, 'saved': record, 'baseline': baseline,
+                'change': jump_eval.change_vs(record, baseline) if baseline else {},
+                'plan': jump_eval.build_plan(record),
+                'saved_count': len(rows) + 1}
 
     @app.get('/api/vision/status')
     def vision_status_route():
